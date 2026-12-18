@@ -70,8 +70,12 @@ fields below are ours, each carrying a rule the group stated without a field:
   decides it: the swap-and-re-pin test of 0091 (replace the file's bytes, move
   every pin that covers it, rerun the checker) as the native result before and
   after, and for an unconsumed file the grounds that refuse its swap while its
-  pin stays (``refused-by``). An artifact is consumed exactly when the two
-  native results differ, so opening a file is not consuming it.
+  pin stays (``refused-by``). An artifact whose swap changes the two native
+  results is ``consumed``; a swap that leaves them unchanged is a
+  no-observed-effect result for the specified mutation, check and context and
+  does not alone establish non-consumption, so it labels ``unconsumed`` only
+  when stated grounds refuse the swap, and ``no_observed_effect`` otherwise.
+  Opening a file is not consuming it.
 - ``anchor.kind`` = ``digest-list-line`` (criterion 7): a line of a digest
   list naming the corpus digest and the manifest, the form
   ``release/CORPUS-DIGESTS.txt`` takes. ``anchor.manifest`` is the name the
@@ -143,7 +147,7 @@ EXIT_RULES = ("zero-iff-every-check-passes", "undeclared")
 INPUT_LITERALS = ("aggregate", "exit-code")
 NATIVE_FORMATS = ("corpus-result-json-v1",)
 CARRY = ("carried", "referenced", "absent")
-CONSUMED = ("consumed", "unconsumed")
+CONSUMED = ("consumed", "no_observed_effect", "unconsumed")
 CONSUMPTION_TESTS = ("swap-and-re-pin",)
 ANCHOR_KINDS = ("digest-list-line", "signed-digest-list")
 SIGNATURE_SCHEMES = ("ed25519",)
@@ -945,15 +949,21 @@ def _artifacts(record: dict[str, Any], f: Findings) -> None:
         evidence = item["evidence"]
         before, after = evidence["baseline"], evidence["swapped"]
         changed = (before["sha256"], before["exit-code"]) != (after["sha256"], after["exit-code"])
-        state = "consumed" if changed else "unconsumed"
+        grounds = _names_grounds(evidence.get("refused-by"))
+        state = "consumed" if changed else ("unconsumed" if grounds else "no_observed_effect")
         if item["consumed"] != state:
-            f.add(G[47], f"{path} is declared {item['consumed']} and its swap with every pin "
-                         f"moved {'changes' if changed else 'leaves unchanged'} the complete "
-                         "native result")
+            detail = ("its swap with every pin moved changes the complete native result"
+                      if changed else
+                      ("stated grounds refuse its swap while every pin stays"
+                       if grounds else
+                       "its swap with every pin moved leaves the complete native result "
+                       "unchanged and no grounds are stated"))
+            f.add(G[47], f"{path} is declared {item['consumed']} and the swap evidence supports "
+                         f"{detail}")
             continue
-        if state == "unconsumed" and not _names_grounds(evidence.get("refused-by")):
-            f.add(G[48], f"{path} enters no check's verdict and the record does not say which "
-                         "ground refused its swap")
+        if state == "unconsumed":
+            f.add(G[48], f"{path} is declared unconsumed on stated grounds; the record must name "
+                         "the ground that refused its swap")
 
 
 def _anchor(record: dict[str, Any], f: Findings) -> None:
